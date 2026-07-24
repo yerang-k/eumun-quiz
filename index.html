@@ -130,6 +130,17 @@
         .type-check input:checked + span { background: var(--text-main); color: #fff; border-color: var(--text-main); }
         .form-actions { display: flex; gap: 8px; margin-top: 4px; }
         .form-actions button { flex: 1; }
+
+        /* 비밀번호 모달 & 안내 */
+        .modal-overlay { position: absolute; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 200; padding: 20px; }
+        .modal-box { background: #fff; border-radius: 14px; padding: 22px 20px; width: 100%; max-width: 340px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+        .modal-box h3 { margin: 0 0 6px; font-size: 1.1rem; }
+        .modal-box p { margin: 0 0 14px; font-size: 0.85rem; color: var(--text-sub); line-height: 1.5; word-break: keep-all; }
+        .modal-box input { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 1rem; margin-bottom: 10px; }
+        .modal-box .err { color: var(--error); font-size: 0.82rem; min-height: 1.1em; margin-bottom: 8px; }
+        .modal-actions { display: flex; gap: 8px; }
+        .modal-actions button { flex: 1; margin-top: 0; }
+        #pw-notice { display: none; background: #fff4e6; border: 1px solid #ffd8a8; color: #b34700; padding: 11px 13px; border-radius: 9px; font-size: 0.83rem; line-height: 1.5; margin: 4px 0 10px; word-break: keep-all; }
     </style>
 </head>
 <body>
@@ -159,6 +170,9 @@
   { "word": "물약", "pron": "[물략]", "level": "심화", "types": ["교체","첨가"], "rules": ["ㄴ첨가","유음화"], "options": ["ㄴ첨가","유음화","비음화","축약"], "hint": "새로운 소리가 생기고, 그 소리가 앞 소리를 닮아갑니다.", "explain": "합성어에서 'ㄴ'이 새로 덧나고(ㄴ첨가 → 첨가), 그 'ㄴ'이 앞의 'ㄹ'을 닮아 'ㄹ'로 바뀝니다(유음화 → 교체). (물약 → [물냑] → [물략])" }
 ]
 </script>
+
+<!-- 관리자(교사) 설정: 문항 관리 비밀번호 해시. 앱 안에서 설정하면 배부/배포 파일에 함께 담깁니다. -->
+<script id="admin-config" type="application/json">{"pw":"1998c61f18d0a8"}</script>
 
 <div id="app">
     <header>
@@ -263,11 +277,13 @@
                 <button class="tool-btn" onclick="editor.exportJSON()">문항 내보내기(JSON)</button>
                 <button class="tool-btn" onclick="document.getElementById('import-file').click()">문항 불러오기(JSON)</button>
             </div>
-            <div class="tool-row" style="grid-template-columns:1fr;">
+            <div class="tool-row">
+                <button class="tool-btn" onclick="editor.changePw()">🔒 비밀번호 설정·변경</button>
                 <button class="tool-btn danger" onclick="editor.resetDefault()">기본 문항으로 되돌리기</button>
             </div>
             <input type="file" id="import-file" accept=".json,application/json" style="display:none" onchange="editor.importJSON(event)">
 
+            <div id="pw-notice">⚠️ 아직 비밀번호가 없어 <b>누구나(학생 포함)</b> 문항 관리에 들어올 수 있어요. 위 <b>‘🔒 비밀번호 설정·변경’</b>에서 비밀번호를 정해 주세요.</div>
             <div class="q-list" id="q-list"></div>
 
             <!-- 추가/수정 폼 -->
@@ -322,12 +338,53 @@
         </section>
     </main>
     <div id="feedback-toast"></div>
+
+    <!-- 비밀번호 모달 -->
+    <div id="pw-modal" class="modal-overlay">
+        <div class="modal-box">
+            <h3 id="pw-modal-title">비밀번호</h3>
+            <p id="pw-modal-desc"></p>
+            <input type="password" id="pw-input-1" placeholder="비밀번호" autocomplete="off" onkeydown="if(event.key==='Enter')pwModal.ok()">
+            <input type="password" id="pw-input-2" placeholder="비밀번호 다시 입력" autocomplete="off" style="display:none" onkeydown="if(event.key==='Enter')pwModal.ok()">
+            <div class="err" id="pw-modal-msg"></div>
+            <div class="modal-actions">
+                <button class="btn-ghost" style="margin-top:0" onclick="pwModal.cancel()">취소</button>
+                <button class="btn-primary" style="margin-top:0" onclick="pwModal.ok()">확인</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
     // 최초 로드 시점의 깨끗한 HTML을 저장 → '학생 배부용 파일' 만들 때 사용
     const PRISTINE_HTML = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
     const STORAGE_KEY = "eumun_quiz_v1";
+    const PW_KEY = "eumun_pw_v1";
+
+    // ---------- 비밀번호(평문 저장 안 함, cyrb53 해시) ----------
+    function hashPw(str) {
+        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        for (let i = 0; i < str.length; i++) {
+            const ch = str.charCodeAt(i);
+            h1 = Math.imul(h1 ^ ch, 2654435761);
+            h2 = Math.imul(h2 ^ ch, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507); h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+    }
+    function getEmbeddedPw() {
+        try { return (JSON.parse(document.getElementById('admin-config').textContent).pw) || ''; }
+        catch (e) { return ''; }
+    }
+    function getActivePw() {
+        try { const v = localStorage.getItem(PW_KEY); if (v !== null) return v; } catch (e) {}
+        return getEmbeddedPw();  // 이 기기에 설정이 없으면 파일에 담긴(배포된) 비밀번호 사용
+    }
+    function setActivePw(hash) {
+        state.pwHash = hash;
+        try { localStorage.setItem(PW_KEY, hash); } catch (e) {}
+    }
 
     // ---------- 데이터 로드 ----------
     function getDefaultQuestions() {
@@ -370,7 +427,8 @@
         step: 1,
         wrong: 0,
         results: [],          // {q, outcome:'solved'|'skipped'}
-        editingIndex: -1
+        editingIndex: -1,
+        pwHash: ''
     };
 
     // ---------- 화면 전환 ----------
@@ -403,7 +461,15 @@
             document.getElementById('avail-note').innerText =
                 `선택 가능한 문항: ${pool.length}개`;
         },
-        openEditor() { editor.render(); show('editor-screen'); },
+        openEditor() {
+            if (!state.pwHash) {                 // 비밀번호 미설정: 열되 설정하라고 안내
+                editor.render(); show('editor-screen'); editor.showPwNotice(true);
+                return;
+            }
+            pwModal.verify(() => {               // 설정됨: 비밀번호 확인 후 열기
+                editor.render(); show('editor-screen'); editor.showPwNotice(false);
+            });
+        },
         closeEditor() { editor.cancelEdit(); ui.updateAvail(); show('start-screen'); }
     };
 
@@ -741,15 +807,32 @@
             ev.target.value = '';
         },
 
-        // 지금 문항이 그대로 담긴 단일 HTML 파일 생성 (학생 배부용)
+        changePw() {
+            pwModal.setNew(() => {
+                editor.showPwNotice(false);
+                alert("비밀번호가 저장되었어요.\n지금부터 문항 관리를 열 때 이 비밀번호를 물어봅니다.\n(새로 만드는 ‘학생 배부용 파일’에도 이 비밀번호가 함께 담깁니다.)");
+            });
+        },
+
+        showPwNotice(show) {
+            document.getElementById('pw-notice').style.display = show ? 'block' : 'none';
+        },
+
+        // 지금 문항 + 비밀번호가 그대로 담긴 단일 HTML 파일 생성 (학생 배부용)
         downloadHTML() {
             const json = JSON.stringify(state.questions, null, 2);
-            const html = PRISTINE_HTML.replace(
+            let html = PRISTINE_HTML.replace(
                 /(<script id="default-quiz"[^>]*>)[\s\S]*?(<\/script>)/,
                 (m, a, b) => a + '\n' + json + '\n' + b
             );
+            html = html.replace(
+                /(<script id="admin-config"[^>]*>)[\s\S]*?(<\/script>)/,
+                (m, a, b) => a + JSON.stringify({ pw: state.pwHash }) + b
+            );
             this._download(html, '음운변동퀴즈_배부용.html', 'text/html');
-            alert("‘음운변동퀴즈_배부용.html’ 파일을 내려받았어요.\n이 파일을 학생에게 전달하면 지금 문항 그대로 풀 수 있어요.");
+            alert(state.pwHash
+                ? "‘음운변동퀴즈_배부용.html’ 파일을 내려받았어요.\n지금 설정한 비밀번호로 문항 관리가 잠긴 채 배부됩니다."
+                : "‘음운변동퀴즈_배부용.html’ 파일을 내려받았어요.\n(주의: 아직 비밀번호가 없어 학생도 문항 관리를 열 수 있어요.)");
         },
 
         _download(content, filename, mime) {
@@ -763,8 +846,43 @@
         }
     };
 
+    // ---------- 비밀번호 모달 ----------
+    const pwModal = {
+        mode: 'verify', onOk: null,
+        open(mode, title, desc, onOk) {
+            this.mode = mode; this.onOk = onOk;
+            document.getElementById('pw-modal-title').innerText = title;
+            document.getElementById('pw-modal-desc').innerText = desc;
+            const i1 = document.getElementById('pw-input-1');
+            const i2 = document.getElementById('pw-input-2');
+            i1.value = ''; i2.value = '';
+            i2.style.display = (mode === 'set') ? 'block' : 'none';
+            document.getElementById('pw-modal-msg').innerText = '';
+            document.getElementById('pw-modal').style.display = 'flex';
+            setTimeout(() => i1.focus(), 50);
+        },
+        verify(onOk) { this.open('verify', '문항 관리 비밀번호', '선생님용 비밀번호를 입력하세요.', onOk); },
+        setNew(onOk) { this.open('set', '비밀번호 설정·변경', '새 비밀번호를 두 번 입력하세요.', onOk); },
+        cancel() { document.getElementById('pw-modal').style.display = 'none'; this.onOk = null; },
+        ok() {
+            const v1 = document.getElementById('pw-input-1').value;
+            const msg = document.getElementById('pw-modal-msg');
+            if (this.mode === 'verify') {
+                if (hashPw(v1) === state.pwHash) { const cb = this.onOk; this.cancel(); if (cb) cb(); }
+                else { msg.innerText = '비밀번호가 올바르지 않습니다.'; }
+            } else {
+                const v2 = document.getElementById('pw-input-2').value;
+                if (!v1) { msg.innerText = '비밀번호를 입력하세요.'; return; }
+                if (v1 !== v2) { msg.innerText = '두 번 입력한 비밀번호가 서로 달라요.'; return; }
+                setActivePw(hashPw(v1));
+                const cb = this.onOk; this.cancel(); if (cb) cb();
+            }
+        }
+    };
+
     // ---------- 초기화 ----------
     state.questions = loadActiveQuestions();
+    state.pwHash = getActivePw();
     ui.updateAvail();
 </script>
 </body>
