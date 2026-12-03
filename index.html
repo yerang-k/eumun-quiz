@@ -451,7 +451,14 @@
         el.style.display = (id === 'start-screen') ? 'flex' : 'block';
         document.getElementById('gear-btn').style.display = (id === 'game-screen') ? 'none' : 'block';
         document.getElementById('content').scrollTop = 0;
+        applyHelpdesk();
     }
+    // 앱 도우미(💬) 버튼: 문항 관리(교사용) 화면에서만 보이고, 학생이 푸는 화면에서는 숨김
+    function applyHelpdesk() {
+        if (!window.AppHelpdesk) return;
+        if (document.getElementById('editor-screen').style.display === 'block') AppHelpdesk.show(); else AppHelpdesk.hide();
+    }
+    window.addEventListener('load', applyHelpdesk);  // 위젯 스크립트가 늦게 읽혀도 현재 화면에 맞게 다시 적용
 
     // ---------- 시작 화면 UI ----------
     const ui = {
@@ -841,6 +848,7 @@
                 /(<script id="admin-config"[^>]*>)[\s\S]*?(<\/script>)/,
                 (m, a, b) => a + JSON.stringify({ pw: state.pwHash }) + b
             );
+            html = html.replace(/[ \t]*<script[^>]*app-helpdesk\/widget\.js[^>]*><\/script>\n?/g, '');  // 배부용 파일에는 앱 도우미(교사용) 위젯을 넣지 않음
             this._download(html, '음운변동퀴즈_배부용.html', 'text/html');
             alert(state.pwHash
                 ? "‘음운변동퀴즈_배부용.html’ 파일을 내려받았어요.\n지금 설정한 비밀번호로 문항 관리가 잠긴 채 배부됩니다."
@@ -897,5 +905,6 @@
     state.pwHash = getActivePw();
     ui.updateAvail();
 </script>
+<script src="https://yerang-k.github.io/app-helpdesk/widget.js" data-app="yerang-k/eumun-quiz" data-show="manual" defer></script>
 </body>
 </html>
